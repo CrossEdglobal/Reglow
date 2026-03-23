@@ -1,0 +1,574 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  SafeAreaView,
+  Alert,
+  TextInput,
+} from 'react-native';
+import Tts from 'react-native-tts';
+import Voice from '@react-native-voice/voice';
+import NfcManager, { NfcTech } from 'react-native-nfc-manager';
+import Icon from 'react-native-vector-icons/Ionicons';
+
+// 类型定义
+type ScreenType = 'home' | 'friends' | 'videos' | 'service' | 'profile';
+
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  voice: boolean;
+}
+
+interface Friend {
+  id: number;
+  name: string;
+  avatar: string;
+  lastMessage: string;
+  time: string;
+  online: boolean;
+}
+
+const ReglowApp: React.FC = () => {
+  const [currentScreen, setCurrentScreen] = useState<ScreenType>('home');
+  const [nfcScanning, setNfcScanning] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
+    { role: 'assistant', text: '你好！我是Lumi，你的智能小助手。有什么我可以帮你的吗？', voice: true }
+  ]);
+  const [userInput, setUserInput] = useState('');
+  const [friends] = useState<Friend[]>([
+    { id: 1, name: '李奶奶', avatar: '👵', lastMessage: '明天一起去公园吗？', time: '10:30', online: true },
+    { id: 2, name: '王大爷', avatar: '👴', lastMessage: '太极拳教学视频发你了', time: '昨天', online: false },
+    { id: 3, name: '赵阿姨', avatar: '👩', lastMessage: '今天天气真好', time: '昨天', online: true },
+  ]);
+
+  // 初始化
+  useEffect(() => {
+    initializeApp();
+    return () => {
+      cleanupApp();
+    };
+  }, []);
+
+  const initializeApp = async () => {
+    // 初始化 TTS
+    Tts.setDefaultLanguage('zh-CN');
+    Tts.setDefaultRate(0.4);
+    Tts.setDefaultPitch(1.2);
+
+    Tts.addEventListener('tts-start', () => setIsSpeaking(true));
+    Tts.addEventListener('tts-finish', () => setIsSpeaking(false));
+    Tts.addEventListener('tts-cancel', () => setIsSpeaking(false));
+
+    // 初始化语音识别
+    Voice.onSpeechStart = () => setIsRecording(true);
+    Voice.onSpeechEnd = () => setIsRecording(false);
+    Voice.onSpeechResults = handleSpeechResults;
+    Voice.onSpeechError = (e) => {
+      console.error('Speech Error:', e);
+      setIsRecording(false);
+    };
+
+    // 初始化 NFC
+    try {
+      await NfcManager.start();
+    } catch (ex) {
+      console.warn('NFC not supported');
+    }
+  };
+
+  const cleanupApp = () => {
+    Tts.removeAllListeners('tts-start');
+    Tts.removeAllListeners('tts-finish');
+    Tts.removeAllListeners('tts-cancel');
+    Voice.destroy().then(Voice.removeAllListeners);
+  };
+
+  // 语音合成
+  const speakText = async (text: string) => {
+    try {
+      if (isSpeaking) {
+        await Tts.stop();
+      }
+      await Tts.speak(text);
+    } catch (error) {
+      console.error('TTS Error:', error);
+    }
+  };
+
+  // 语音识别
+  const startVoiceRecognition = async () => {
+    try {
+      await Voice.start('zh-CN');
+    } catch (error) {
+      console.error('Voice Recognition Error:', error);
+      Alert.alert('错误', '无法启动语音识别');
+    }
+  };
+
+  const handleSpeechResults = (e: any) => {
+    const text = e.value?.[0];
+    if (text) {
+      setChatMessages(prev => [...prev, { role: 'user', text, voice: true }]);
+      handleLumiResponse(text);
+    }
+  };
+
+  // Lumi AI 响应
+  const handleLumiResponse = async (userMessage: string) => {
+    // 模拟 AI 响应
+    const responses: { [key: string]: string } = {
+      '天气': '今天天气晴朗，气温25度，适合户外活动哦！',
+      '健康': '记得按时吃药，多喝水，保持心情愉快！',
+      '默认': '我理解了，还有什么我可以帮助您的吗？'
+    };
+
+    const responseText = Object.keys(responses).find(key => userMessage.includes(key))
+      ? responses[Object.keys(responses).find(key => userMessage.includes(key))!]
+      : responses['默认'];
+
+    setTimeout(async () => {
+      setChatMessages(prev => [...prev, { role: 'assistant', text: responseText, voice: true }]);
+      await speakText(responseText);
+    }, 1000);
+  };
+
+  // NFC 扫描
+  const handleNFCScan = async () => {
+    try {
+      setNfcScanning(true);
+      await NfcManager.requestTechnology(NfcTech.Ndef);
+      
+      const tag = await NfcManager.getTag();
+      console.log('NFC Tag detected:', tag);
+      
+      Alert.alert('成功', '已添加新好友！', [
+        { text: '确定', onPress: () => setNfcScanning(false) }
+      ]);
+    } catch (ex) {
+      console.warn('NFC Scan Error:', ex);
+      Alert.alert('提示', '未检测到 NFC 标签');
+    } finally {
+      setNfcScanning(false);
+      NfcManager.cancelTechnologyRequest();
+    }
+  };
+
+  // 发送消息
+  const sendMessage = async () => {
+    if (!userInput.trim()) return;
+    
+    setChatMessages(prev => [...prev, { role: 'user', text: userInput, voice: false }]);
+    handleLumiResponse(userInput);
+    setUserInput('');
+  };
+
+  // 渲染首页
+  const renderHomeScreen = () => (
+    <ScrollView style={styles.screen}>
+      <View style={styles.header}>
+        <Text style={styles.headerTitle}>拾光 Reglow</Text>
+        <Icon name="notifications-outline" size={24} color="#FFF" />
+      </View>
+
+      <View style={styles.welcomeCard}>
+        <Text style={styles.welcomeText}>☀️ 早上好，张大爷</Text>
+        <Text style={styles.dateText}>2024年10月15日 星期二</Text>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>📱 快捷功能</Text>
+        <View style={styles.quickActions}>
+          <TouchableOpacity style={styles.actionButton} onPress={handleNFCScan}>
+            <Icon name="wifi-outline" size={32} color="#059669" />
+            <Text style={styles.actionText}>碰一碰加好友</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionButton}>
+            <Icon name="call-outline" size={32} color="#059669" />
+            <Text style={styles.actionText}>一键呼叫</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.actionButton}>
+            <Icon name="medical-outline" size={32} color="#059669" />
+            <Text style={styles.actionText}>健康记录</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {nfcScanning && (
+        <View style={styles.nfcModal}>
+          <Icon name="wifi" size={64} color="#059669" />
+          <Text style={styles.nfcText}>请将手机靠近 NFC 标签...</Text>
+        </View>
+      )}
+    </ScrollView>
+  );
+
+  // 渲染 Lumi 聊天界面
+  const renderLumiScreen = () => (
+    <View style={styles.screen}>
+      <View style={styles.header}>
+        <Text style={styles.headerTitle}>拾光鹿觅</Text>
+      </View>
+
+      <ScrollView style={styles.chatContainer}>
+        {chatMessages.map((msg, index) => (
+          <View
+            key={index}
+            style={[
+              styles.messageBubble,
+              msg.role === 'user' ? styles.userBubble : styles.assistantBubble
+            ]}
+          >
+            <Text style={styles.messageText}>{msg.text}</Text>
+            {msg.voice && (
+              <TouchableOpacity onPress={() => speakText(msg.text)}>
+                <Icon name="volume-high-outline" size={20} color="#059669" />
+              </TouchableOpacity>
+            )}
+          </View>
+        ))}
+      </ScrollView>
+
+      <View style={styles.inputContainer}>
+        <TextInput
+          style={styles.textInput}
+          placeholder="输入消息..."
+          value={userInput}
+          onChangeText={setUserInput}
+          onSubmitEditing={sendMessage}
+        />
+        <TouchableOpacity
+          style={styles.voiceButton}
+          onPress={startVoiceRecognition}
+        >
+          <Icon name={isRecording ? "mic" : "mic-outline"} size={24} color="#FFF" />
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.sendButton} onPress={sendMessage}>
+          <Icon name="send" size={24} color="#FFF" />
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+
+  // 渲染好友列表
+  const renderFriendsScreen = () => (
+    <ScrollView style={styles.screen}>
+      <View style={styles.header}>
+        <Text style={styles.headerTitle}>好友</Text>
+      </View>
+
+      {friends.map(friend => (
+        <TouchableOpacity key={friend.id} style={styles.friendItem}>
+          <Text style={styles.friendAvatar}>{friend.avatar}</Text>
+          <View style={styles.friendInfo}>
+            <Text style={styles.friendName}>{friend.name}</Text>
+            <Text style={styles.friendMessage}>{friend.lastMessage}</Text>
+          </View>
+          <View style={styles.friendMeta}>
+            <Text style={styles.friendTime}>{friend.time}</Text>
+            {friend.online && <View style={styles.onlineDot} />}
+          </View>
+        </TouchableOpacity>
+      ))}
+    </ScrollView>
+  );
+
+  // 主渲染
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.content}>
+        {currentScreen === 'home' && renderHomeScreen()}
+        {currentScreen === 'friends' && renderLumiScreen()}
+        {currentScreen === 'videos' && renderFriendsScreen()}
+      </View>
+
+      {/* 底部导航栏 */}
+      <View style={styles.tabBar}>
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={() => setCurrentScreen('home')}
+        >
+          <Icon
+            name="home"
+            size={28}
+            color={currentScreen === 'home' ? '#059669' : '#9CA3AF'}
+          />
+          <Text style={[styles.tabLabel, currentScreen === 'home' && styles.activeTab]}>
+            首页
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={() => setCurrentScreen('friends')}
+        >
+          <Text style={styles.lumiIcon}>🦌</Text>
+          <Text style={[styles.tabLabel, currentScreen === 'friends' && styles.activeTab]}>
+            Lumi
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={() => setCurrentScreen('videos')}
+        >
+          <Icon
+            name="videocam"
+            size={28}
+            color={currentScreen === 'videos' ? '#059669' : '#9CA3AF'}
+          />
+          <Text style={[styles.tabLabel, currentScreen === 'videos' && styles.activeTab]}>
+            视频
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={() => setCurrentScreen('service')}
+        >
+          <Icon
+            name="shield-checkmark"
+            size={28}
+            color={currentScreen === 'service' ? '#059669' : '#9CA3AF'}
+          />
+          <Text style={[styles.tabLabel, currentScreen === 'service' && styles.activeTab]}>
+            管家
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.tabItem}
+          onPress={() => setCurrentScreen('profile')}
+        >
+          <Icon
+            name="person"
+            size={28}
+            color={currentScreen === 'profile' ? '#059669' : '#9CA3AF'}
+          />
+          <Text style={[styles.tabLabel, currentScreen === 'profile' && styles.activeTab]}>
+            我的
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F9FAFB',
+  },
+  content: {
+    flex: 1,
+  },
+  screen: {
+    flex: 1,
+  },
+  header: {
+    backgroundColor: '#059669',
+    padding: 16,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#FFF',
+  },
+  welcomeCard: {
+    backgroundColor: '#FFF',
+    margin: 16,
+    padding: 20,
+    borderRadius: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  welcomeText: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginBottom: 8,
+  },
+  dateText: {
+    fontSize: 16,
+    color: '#6B7280',
+  },
+  section: {
+    padding: 16,
+  },
+  sectionTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    marginBottom: 16,
+  },
+  quickActions: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  actionButton: {
+    backgroundColor: '#FFF',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    flex: 1,
+    marginHorizontal: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  actionText: {
+    marginTop: 8,
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  nfcModal: {
+    position: 'absolute',
+    top: '40%',
+    left: '10%',
+    right: '10%',
+    backgroundColor: '#FFF',
+    padding: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  nfcText: {
+    marginTop: 16,
+    fontSize: 16,
+    textAlign: 'center',
+  },
+  chatContainer: {
+    flex: 1,
+    padding: 16,
+  },
+  messageBubble: {
+    maxWidth: '80%',
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  userBubble: {
+    backgroundColor: '#059669',
+    alignSelf: 'flex-end',
+  },
+  assistantBubble: {
+    backgroundColor: '#E5E7EB',
+    alignSelf: 'flex-start',
+  },
+  messageText: {
+    fontSize: 16,
+    flex: 1,
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    padding: 16,
+    backgroundColor: '#FFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+  },
+  textInput: {
+    flex: 1,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 24,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 16,
+    marginRight: 8,
+  },
+  voiceButton: {
+    backgroundColor: '#059669',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 8,
+  },
+  sendButton: {
+    backgroundColor: '#059669',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  friendItem: {
+    flexDirection: 'row',
+    padding: 16,
+    backgroundColor: '#FFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+  },
+  friendAvatar: {
+    fontSize: 40,
+    marginRight: 12,
+  },
+  friendInfo: {
+    flex: 1,
+  },
+  friendName: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 4,
+  },
+  friendMessage: {
+    fontSize: 14,
+    color: '#6B7280',
+  },
+  friendMeta: {
+    alignItems: 'flex-end',
+  },
+  friendTime: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginBottom: 4,
+  },
+  onlineDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#10B981',
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: '#FFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+    paddingBottom: 8,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    paddingTop: 8,
+  },
+  tabLabel: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginTop: 4,
+  },
+  activeTab: {
+    color: '#059669',
+  },
+  lumiIcon: {
+    fontSize: 28,
+  },
+});
+
+export default ReglowApp;
